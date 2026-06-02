@@ -14,10 +14,9 @@
 //
 // Estratégia geral: backtracking com quatro podas.
 //
-//   Poda 1 — Alcançabilidade por DP:
-//     Antes de iniciar a busca, pré-computamos para cada quadrado e passo se
-//     ainda é possível chegar ao alvo no número exato de passos restantes.
-//     A propagação é feita de trás para frente, passo a passo, sobre a grade.
+//   Poda 1 — Salto Temporal:
+//     Ignora a simulação passo a passo dos blocos livres ('?') e valida 
+//     diretamente a distância Manhattan até o próximo checkpoint (U/D/L/R).
 //
 //   Poda 2 — Beco-sem-saída:
 //     Se um vizinho livre não tem saídas além de voltar para cá, entrar nele
@@ -109,36 +108,88 @@ impl Grid {
         }
         neighbors
     }
+
+    /// Retorna o vizinho de `square` na direção `dir`, se existir.
+    fn neighbor_in(&self, square: usize, dir: Direction) -> Option<usize> {
+        let (row, col) = self.position_of(square);
+        match dir {
+            Direction::Up => (row > 0).then(|| self.square_at(row - 1, col)),
+            Direction::Down => (row + 1 < self.rows).then(|| self.square_at(row + 1, col)),
+            Direction::Left => (col > 0).then(|| self.square_at(row, col - 1)),
+            Direction::Right => (col + 1 < self.cols).then(|| self.square_at(row, col + 1)),
+            Direction::Any => None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Poda 1: Viabilidade Temporal (DP)
+// Poda 1: Viabilidade por Salto Temporal (Manhattan + Paridade)
 //
-// O array `can_reach[square][step]` indica se é teoricamente possível 
-// atingir o alvo a partir do quadrado atual exatamente no limite de passos.
+// A matriz `can_reach[square][step]` verifica rapidamente se é possível 
+// atingir o alvo no tempo exato, "saltando" entre os passos forçados (U/D/L/R).
 //
-// Cálculo (de trás para a frente):
-// • Passo final: Apenas o quadrado de destino é válido.
-// • Passos anteriores: Válido se possuir um vizinho válido no passo seguinte.
+// Regra do Salto (Time-jumping):
+// Em vez de testar cada passo livre ('?'), usa a distância Manhattan. 
+// A viagem de A para B em exatos T passos só é matematicamente possível se:
+//   1. Distância(A, B) ≤ T  (há tempo suficiente para chegar).
+//   2. (T - Distância(A, B)) for PAR (o tempo excedente é gasto em idas e voltas).
 //
 // Como ignora quadrados já visitados, serve exclusivamente para abortar (podar) caminhos 
 // que são matematicamente impossíveis devido à falta de tempo/passos.
 // ---------------------------------------------------------------------------
+
+/// Verifica se é possível ir de `from` a `to` em exatamente `steps` passos.
+/// Usa apenas a distância Manhattan — ignora obstáculos (células visitadas).
+fn can_reach_in(grid: &Grid, from: usize, to: usize, steps: usize) -> bool {
+    let (r1, c1) = grid.position_of(from);
+    let (r2, c2) = grid.position_of(to);
+    let dist = r1.abs_diff(r2) + c1.abs_diff(c2);
+    dist <= steps && (steps - dist) % 2 == 0
+}
+
 fn build_reachability(grid: &Grid, target: usize, directions: &[Direction]) -> Vec<Vec<bool>> {
     let total = directions.len();
     let mut can_reach = vec![vec![false; total + 1]; grid.square_count()];
     can_reach[target][total] = true;
 
+    // `frontier` = células que formam o próximo checkpoint obrigatório
+    // `frontier_step` = passo em que este checkpoint ocorre
+    let mut frontier: Vec<usize> = vec![target];
+    let mut frontier_step = total;
+
     for step in (0..total).rev() {
-        let required = directions[step];
-        for square in 0..grid.square_count() {
-            can_reach[square][step] =
-                grid.neighbors_of(square)
-                    .into_iter()
-                    .any(|(neighbor, dir)| {
-                        (required == Direction::Any || required == dir)
-                            && can_reach[neighbor][step + 1]
-                    });
+        let dir = directions[step];
+
+        if dir != Direction::Any {
+            // Passo forçado: a célula deve mover em `dir` e depois alcançar
+            // algum ponto da fronteira via salto temporal.
+            let time_after = frontier_step - step - 1;
+            let mut next_frontier = Vec::new();
+
+            for square in 0..grid.square_count() {
+                if let Some(next) = grid.neighbor_in(square, dir) {
+                    if frontier
+                        .iter()
+                        .any(|&t| can_reach_in(grid, next, t, time_after))
+                    {
+                        can_reach[square][step] = true;
+                        next_frontier.push(square);
+                    }
+                }
+            }
+
+            // O checkpoint avança: agora este passo forçado é a nova fronteira
+            frontier = next_frontier;
+            frontier_step = step;
+        } else {
+            // Passo livre: salto temporal direto até a fronteira atual
+            let time = frontier_step - step;
+
+            for square in 0..grid.square_count() {
+                can_reach[square][step] = frontier
+                    .iter()
+                    .any(|&t| can_reach_in(grid, square, t, time));
+            }
         }
     }
 
