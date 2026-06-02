@@ -1,0 +1,16 @@
+[package]
+name = "paths_in_a_grid"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+[[bin]]
+name = "paths_in_a_grid"
+
+[profile.release]
+opt-level = 3       # Otimização máxima para velocidade
+lto = true          # Link-Time Optimization (otimização global)
+codegen-units = 1   # Reduz as unidades de código para melhor otimização
+panic = 'abort'     # Remove o desenrolamento da pilha em caso de panic (deixa o binário menor/mais rápido)
+strip = 'symbols'   # Remove símbolos de depuração para diminuir o arquivo
